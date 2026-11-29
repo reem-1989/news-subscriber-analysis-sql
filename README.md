@@ -105,7 +105,7 @@ news-subscriber-analysis-sql/
 | Regular (1–4 reads/month) | 14.9% |
 | Heavy (4+ reads/month) | **1.9%** |
 
-- **213 active subscribers had not read anything in the last two months of 2025.** Query Q22 produces this list so a retention team can contact them.
+- **235 active subscribers had not read anything in the last two months of 2025.** Query Q22 produces this list so a retention team can contact them.
 
 ---
 
