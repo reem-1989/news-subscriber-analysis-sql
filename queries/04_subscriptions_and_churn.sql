@@ -59,49 +59,81 @@ ORDER BY m.month;
 -- Q21. Do engaged readers cancel less?
 -- Step 1 (subquery): reads per month for each subscriber during their 2025 time with us.
 -- Step 2: group subscribers into engagement levels and compare churn.
-SELECT
-    engagement_level,
-    COUNT(*)                                   AS subscribers,
-    ROUND(100 * AVG(status = 'Cancelled'), 1)  AS churn_rate_pct
-FROM (
+WITH reader_activity AS (
     SELECT
         sub.subscriber_id,
         sub.status,
-        CASE
-            WHEN COUNT(v.view_id) = 0 THEN '1. Never read'
-            WHEN COUNT(v.view_id) / GREATEST(1,
-                 DATEDIFF(COALESCE(sub.cancel_date, '2025-12-31'),
-                          GREATEST(sub.signup_date, '2025-01-01')) / 30) < 1
-                 THEN '2. Light (<1 read/month)'
-            WHEN COUNT(v.view_id) / GREATEST(1,
-                 DATEDIFF(COALESCE(sub.cancel_date, '2025-12-31'),
-                          GREATEST(sub.signup_date, '2025-01-01')) / 30) < 4
-                 THEN '3. Regular (1-4 reads/month)'
-            ELSE '4. Heavy (4+ reads/month)'
-        END AS engagement_level
+        COUNT(v.view_id) AS total_views,
+
+        GREATEST(
+            1,
+            DATEDIFF(
+                LEAST(COALESCE(sub.cancel_date, '2026-01-01'), '2026-01-01'),
+                GREATEST(sub.signup_date, '2025-01-01')
+            ) / 30.0
+        ) AS active_months
+
     FROM subscribers sub
-    LEFT JOIN article_views v ON v.subscriber_id = sub.subscriber_id
-    WHERE COALESCE(sub.cancel_date, '2025-12-31') >= '2025-01-01'
-    GROUP BY sub.subscriber_id, sub.status, sub.signup_date, sub.cancel_date
-) AS reader_engagement
+
+    LEFT JOIN article_views v
+        ON sub.subscriber_id = v.subscriber_id
+        AND v.view_datetime >= GREATEST(sub.signup_date, '2025-01-01')
+        AND v.view_datetime < LEAST(
+            COALESCE(sub.cancel_date, '2026-01-01'),
+            '2026-01-01'
+        )
+
+    WHERE sub.signup_date < '2026-01-01'
+      AND (sub.cancel_date IS NULL
+           OR sub.cancel_date >= '2025-01-01')
+
+    GROUP BY
+        sub.subscriber_id, sub.status,
+        sub.signup_date, sub.cancel_date
+),
+
+engagement AS (
+    SELECT
+        subscriber_id,
+        status,
+        CASE
+            WHEN total_views = 0 THEN 'Never read'
+            WHEN total_views / active_months < 1 THEN 'Light'
+            WHEN total_views / active_months < 4 THEN 'Regular'
+            ELSE 'Heavy'
+        END AS engagement_level
+    FROM reader_activity
+)
+
+SELECT
+    engagement_level,
+    COUNT(*) AS subscribers,
+    ROUND(100 * AVG(status = 'Cancelled'), 1) AS churn_rate_pct
+FROM engagement
 GROUP BY engagement_level
 ORDER BY engagement_level;
 
 -- Q22. At-risk list for the retention team:
 -- active subscribers with no reading at all in the last 60 days of 2025.
-SELECT
-    sub.subscriber_id,
-    sub.plan_type,
-    sub.billing_cycle,
-    sub.signup_date,
-    MAX(v.view_datetime) AS last_read
-FROM subscribers sub
-LEFT JOIN article_views v ON v.subscriber_id = sub.subscriber_id
-WHERE sub.status = 'Active'
-  AND sub.signup_date < '2025-11-01'
-GROUP BY sub.subscriber_id, sub.plan_type, sub.billing_cycle, sub.signup_date
-HAVING last_read IS NULL OR last_read < '2025-11-01'
-ORDER BY last_read;
+WITH at_risk AS (
+    SELECT
+        sub.subscriber_id,
+        sub.status,
+        COUNT(v.view_id) AS total_views,
+        COALESCE(SUM(v.minutes_read), 0) AS total_reading_minutes
+    FROM subscribers sub
+    LEFT JOIN article_views v
+        ON sub.subscriber_id = v.subscriber_id
+        AND v.view_datetime >= '2025-11-02'
+        AND v.view_datetime < '2026-01-01'
+    WHERE sub.status = 'Active'
+    GROUP BY
+        sub.subscriber_id,
+        sub.status
+)
+SELECT *
+FROM at_risk
+WHERE total_views = 0;
 
 -- Q23. How many subscribers is that, by plan? (summary of Q22 for a manager)
 SELECT
